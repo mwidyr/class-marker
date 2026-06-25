@@ -153,4 +153,57 @@ function seedIfNeeded() {
   localStorage.setItem(DB_KEYS.seeded, '1');
 }
 
+/* Additive seed: adds the MC-only mock quiz even for browsers that were
+   seeded by an earlier version of this app, so it always shows up. */
+function seedMockMcQuizIfNeeded() {
+  const MOCK_QUIZ_NAME = 'Multiple Choice Practice Quiz';
+  if (DB.getQuizzes().some(q => q.name === MOCK_QUIZ_NAME)) return;
+
+  const users = DB.getUsers();
+  const admin = users.find(u => u.role === 'admin') || users[0];
+
+  const mq1 = { id: uid('q'), type: 'mc', text: 'Which planet is known as the Red Planet?', points: 1, category: 'Science',
+    options: [{ id: 'a', text: 'Venus' }, { id: 'b', text: 'Mars' }, { id: 'c', text: 'Jupiter' }, { id: 'd', text: 'Saturn' }],
+    correctOptionIds: ['b'], media: null };
+  const mq2 = { id: uid('q'), type: 'mc', text: 'What is 7 x 8?', points: 1, category: 'Math',
+    options: [{ id: 'a', text: '54' }, { id: 'b', text: '56' }, { id: 'c', text: '58' }, { id: 'd', text: '64' }],
+    correctOptionIds: ['b'], media: null };
+  const mq3 = { id: uid('q'), type: 'mc', text: 'Which language runs natively in a web browser?', points: 1, category: 'Tech',
+    options: [{ id: 'a', text: 'Python' }, { id: 'b', text: 'JavaScript' }, { id: 'c', text: 'C++' }, { id: 'd', text: 'Java' }],
+    correctOptionIds: ['b'], media: null };
+  const mq4 = { id: uid('q'), type: 'mc', text: 'What is the largest ocean on Earth?', points: 1, category: 'Geography',
+    options: [{ id: 'a', text: 'Atlantic' }, { id: 'b', text: 'Indian' }, { id: 'c', text: 'Pacific' }, { id: 'd', text: 'Arctic' }],
+    correctOptionIds: ['c'], media: null };
+  const mq5 = { id: uid('q'), type: 'mc', text: 'How many continents are there?', points: 1, category: 'Geography',
+    options: [{ id: 'a', text: '5' }, { id: 'b', text: '6' }, { id: 'c', text: '7' }, { id: 'd', text: '8' }],
+    correctOptionIds: ['c'], media: null };
+
+  const newQuestions = [mq1, mq2, mq3, mq4, mq5];
+  DB.saveQuestions(DB.getQuestions().concat(newQuestions));
+
+  const mockQuiz = {
+    id: uid('quiz'),
+    name: MOCK_QUIZ_NAME,
+    description: 'A straightforward multiple-choice quiz for quick testing. Unlimited attempts, no time limit.',
+    questionIds: newQuestions.map(q => q.id),
+    settings: {
+      passMark: 60,
+      timeLimitMinutes: 0,
+      availableFrom: '',
+      availableTo: '',
+      maxAttempts: 0,
+      randomQuestionOrder: false,
+      randomAnswerOrder: false,
+      certificateEnabled: true
+    },
+    accessType: 'all',
+    linkPassword: '',
+    published: true,
+    createdBy: admin ? admin.id : 'system',
+    createdAt: new Date().toISOString()
+  };
+  DB.saveQuizzes(DB.getQuizzes().concat([mockQuiz]));
+}
+
 seedIfNeeded();
+seedMockMcQuizIfNeeded();
