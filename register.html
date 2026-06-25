@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign Up &mdash; ClassMark</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand"><a href="index.html" style="color:inherit;text-decoration:none;">ClassMark</a></div>
+  <div class="links"><a href="login.html">Log In</a></div>
+</div>
+
+<div class="container narrow">
+  <div class="card">
+    <h2>Create a Student Account</h2>
+    <div id="alert-box"></div>
+    <form id="register-form">
+      <label>Full Name</label>
+      <input type="text" id="name" required>
+      <label>Email</label>
+      <input type="email" id="email" required>
+      <label>Password</label>
+      <input type="password" id="password" required minlength="4">
+      <div class="btn-row">
+        <button type="submit" class="btn">Sign Up</button>
+      </div>
+    </form>
+    <p class="muted" style="margin-top:18px;">Already have an account? <a href="login.html">Log in</a></p>
+  </div>
+</div>
+
+<script src="js/storage.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/utils.js"></script>
+<script>
+document.getElementById('register-form').addEventListener('submit', function (e) {
+  e.preventDefault();
+  const name = document.getElementById('name').value.trim();
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const res = Auth.registerStudent(name, email, password);
+  const box = document.getElementById('alert-box');
+  if (!res.ok) {
+    box.innerHTML = '<div class="alert error">' + escapeHtml(res.error) + '</div>';
+    return;
+  }
+  window.location.href = 'student/dashboard.html';
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ClassMark &mdash; Online Quiz Platform</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark</div>
+  <div class="links">
+    <a href="login.html">Log In</a>
+    <a href="register.html" class="btn small">Sign Up</a>
+  </div>
+</div>
+
+<div class="hero">
+  <h1>Create, Deliver &amp; Grade Online Quizzes</h1>
+  <p>Build a question bank, assemble quizzes with custom settings, share with students, and get instant results &amp; analytics &mdash; all in one place.</p>
+  <a href="login.html" class="btn">Get Started</a>
+</div>
+
+<div class="container">
+  <div class="grid cols-3">
+    <div class="card">
+      <h3>📚 Question Bank</h3>
+      <p class="muted">Centralized question bank with Multiple Choice, Multiple Response, Matching, True/False, Essay, Short Answer and more. Reuse across quizzes.</p>
+    </div>
+    <div class="card">
+      <h3>⚙️ Flexible Settings</h3>
+      <p class="muted">Pass marks, time limits, availability windows, max attempts, randomized question &amp; answer order.</p>
+    </div>
+    <div class="card">
+      <h3>📊 Instant Results</h3>
+      <p class="muted">Auto-grading for objective questions, manual grading for essays, and detailed analytics per student and per question.</p>
+    </div>
+  </div>
+</div>
+
+<div class="footer-note">Demo data is stored locally in your browser (localStorage). Try admin@demo.com / admin123 or alice@demo.com / student123.</div>
+
+<script src="js/storage.js"></script>
+<script src="js/auth.js"></script>
+<script>
+  const u = Auth.currentUser();
+  if (u) {
+    window.location.href = u.role === 'admin' ? 'admin/dashboard.html' : 'student/dashboard.html';
+  }
+</script>
+</body>
+</html>

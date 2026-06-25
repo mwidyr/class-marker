@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Edit Quiz &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Admin</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <a href="quizzes.html">Quizzes</a>
+    <a href="question-bank.html">Question Bank</a>
+    <a href="results.html">Results</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container">
+  <div class="flex-between">
+    <h1 id="quiz-title">Edit Quiz</h1>
+    <a href="quizzes.html">&larr; Back to Quizzes</a>
+  </div>
+
+  <div class="card">
+    <label>Quiz Name</label>
+    <input type="text" id="quiz-name">
+    <label>Description</label>
+    <textarea id="quiz-desc" placeholder="Optional description shown to students before starting"></textarea>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="questions">Questions</button>
+    <button class="tab-btn" data-tab="settings">Settings</button>
+    <button class="tab-btn" data-tab="publish">Publish &amp; Assign</button>
+  </div>
+
+  <!-- QUESTIONS TAB -->
+  <div class="tab-panel" id="tab-questions">
+    <div class="card">
+      <div class="btn-row" style="margin-top:0;">
+        <button class="btn small" id="add-from-bank-btn">+ Add from Question Bank</button>
+        <button class="btn secondary small" id="create-new-btn">+ Create Manually</button>
+        <button class="btn secondary small" id="random-pool-btn">+ Random from Pool</button>
+        <button class="btn secondary small" id="import-csv-btn">+ Import CSV</button>
+      </div>
+      <input type="file" id="csv-file" accept=".csv" style="display:none;">
+    </div>
+    <div id="quiz-question-list"></div>
+  </div>
+
+  <!-- SETTINGS TAB -->
+  <div class="tab-panel" id="tab-settings" style="display:none;">
+    <div class="card">
+      <div class="grid cols-2">
+        <div>
+          <label>Pass Mark (%)</label>
+          <input type="number" id="set-passmark" min="0" max="100">
+        </div>
+        <div>
+          <label>Time Limit (minutes, 0 = no limit)</label>
+          <input type="number" id="set-timelimit" min="0">
+        </div>
+        <div>
+          <label>Available From</label>
+          <input type="datetime-local" id="set-from">
+        </div>
+        <div>
+          <label>Available Until</label>
+          <input type="datetime-local" id="set-to">
+        </div>
+        <div>
+          <label>Max Attempts (0 = unlimited)</label>
+          <input type="number" id="set-maxattempts" min="0">
+        </div>
+      </div>
+      <div class="checkbox-row"><input type="checkbox" id="set-randomq"><label for="set-randomq" style="margin:0;">Randomize question order for each student</label></div>
+      <div class="checkbox-row"><input type="checkbox" id="set-randoma"><label for="set-randoma" style="margin:0;">Randomize answer option order</label></div>
+      <div class="checkbox-row"><input type="checkbox" id="set-cert"><label for="set-cert" style="margin:0;">Issue a certificate on passing</label></div>
+    </div>
+  </div>
+
+  <!-- PUBLISH TAB -->
+  <div class="tab-panel" id="tab-publish" style="display:none;">
+    <div class="card">
+      <div class="checkbox-row"><input type="checkbox" id="set-published"><label for="set-published" style="margin:0;">Published (visible to students)</label></div>
+      <label>Assignment Method</label>
+      <select id="set-access">
+        <option value="all">All registered students (Group)</option>
+        <option value="link">Direct shareable link</option>
+      </select>
+      <div id="link-options" style="display:none;">
+        <label>Link Password (optional)</label>
+        <input type="text" id="set-link-password" placeholder="Leave blank for no password">
+        <label>Shareable Link</label>
+        <div class="flex-between">
+          <input type="text" id="share-link" readonly>
+          <button class="btn secondary small" id="copy-link-btn" style="margin-left:8px;">Copy</button>
+        </div>
+        <p class="muted">Students will need to log in, then open this link to take the quiz.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn success" id="save-quiz-btn">Save Quiz</button>
+  </div>
+</div>
+
+<!-- Add from Bank Modal -->
+<div id="bank-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; overflow:auto;">
+  <div class="container" style="max-width:700px; margin-top:30px;">
+    <div class="card">
+      <h2>Add from Question Bank</h2>
+      <input type="text" id="bank-search" placeholder="Search questions...">
+      <div id="bank-list" style="max-height:400px; overflow:auto; margin-top:10px;"></div>
+      <div class="btn-row">
+        <button class="btn" id="bank-add-selected-btn">Add Selected</button>
+        <button class="btn secondary" id="bank-close-btn">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Random Pool Modal -->
+<div id="random-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; overflow:auto;">
+  <div class="container narrow" style="margin-top:60px;">
+    <div class="card">
+      <h2>Add Random Questions</h2>
+      <label>Category</label>
+      <select id="random-category"></select>
+      <label>Number of Questions</label>
+      <input type="number" id="random-count" value="5" min="1">
+      <div class="btn-row">
+        <button class="btn" id="random-confirm-btn">Add</button>
+        <button class="btn secondary" id="random-cancel-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Manual Question Modal (reused mini-editor) -->
+<div id="editor-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; overflow:auto;">
+  <div class="container narrow" style="max-width:640px; margin-top:40px;">
+    <div class="card">
+      <h2>New Question</h2>
+      <label>Question Type</label>
+      <select id="q-type">
+        <option value="mc">Multiple Choice (single answer)</option>
+        <option value="mr">Multiple Response (multiple answers)</option>
+        <option value="tf">True / False</option>
+        <option value="matching">Matching</option>
+        <option value="short">Short Answer</option>
+        <option value="essay">Essay</option>
+        <option value="freetext">Free Text</option>
+      </select>
+      <label>Question Text</label>
+      <textarea id="q-text"></textarea>
+      <div class="grid cols-2">
+        <div><label>Points</label><input type="number" id="q-points" value="1" min="1"></div>
+        <div><label>Category</label><input type="text" id="q-category"></div>
+      </div>
+      <label>Media URL (optional)</label>
+      <input type="text" id="q-media">
+      <div id="type-specific"></div>
+      <div class="btn-row">
+        <button class="btn" id="save-q-btn">Save &amp; Add to Quiz</button>
+        <button class="btn secondary" id="cancel-q-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('admin');
+let quiz = null;
+
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (admin)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  const quizId = qs('id');
+  quiz = DB.getQuiz(quizId);
+  if (!quiz) {
+    alert('Quiz not found.');
+    window.location.href = 'quizzes.html';
+  } else {
+    init();
+  }
+}
+
+function init() {
+  document.getElementById('quiz-title').textContent = 'Edit Quiz: ' + quiz.name;
+  document.getElementById('quiz-name').value = quiz.name;
+  document.getElementById('quiz-desc').value = quiz.description || '';
+
+  document.getElementById('set-passmark').value = quiz.settings.passMark;
+  document.getElementById('set-timelimit').value = quiz.settings.timeLimitMinutes;
+  document.getElementById('set-from').value = quiz.settings.availableFrom || '';
+  document.getElementById('set-to').value = quiz.settings.availableTo || '';
+  document.getElementById('set-maxattempts').value = quiz.settings.maxAttempts;
+  document.getElementById('set-randomq').checked = !!quiz.settings.randomQuestionOrder;
+  document.getElementById('set-randoma').checked = !!quiz.settings.randomAnswerOrder;
+  document.getElementById('set-cert').checked = !!quiz.settings.certificateEnabled;
+
+  document.getElementById('set-published').checked = !!quiz.published;
+  document.getElementById('set-access').value = quiz.accessType || 'all';
+  document.getElementById('set-link-password').value = quiz.linkPassword || '';
+  toggleLinkOptions();
+
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
+      document.getElementById('tab-' + btn.dataset.tab).style.display = 'block';
+    });
+  });
+
+  document.getElementById('set-access').addEventListener('change', toggleLinkOptions);
+  document.getElementById('copy-link-btn').addEventListener('click', () => {
+    const inp = document.getElementById('share-link');
+    inp.select();
+    navigator.clipboard && navigator.clipboard.writeText(inp.value);
+  });
+
+  document.getElementById('save-quiz-btn').addEventListener('click', saveQuiz);
+
+  setupQuestionTab();
+  renderQuizQuestions();
+}
+
+function toggleLinkOptions() {
+  document.getElementById('link-options').style.display = document.getElementById('set-access').value === 'link' ? 'block' : 'none';
+  const base = window.location.origin + window.location.pathname.replace('admin/quiz-edit.html', 'student/quiz.html');
+  document.getElementById('share-link').value = base + '?id=' + quiz.id;
+}
+
+function saveQuiz() {
+  quiz.name = document.getElementById('quiz-name').value.trim() || quiz.name;
+  quiz.description = document.getElementById('quiz-desc').value;
+  quiz.settings.passMark = parseInt(document.getElementById('set-passmark').value, 10) || 0;
+  quiz.settings.timeLimitMinutes = parseInt(document.getElementById('set-timelimit').value, 10) || 0;
+  quiz.settings.availableFrom = document.getElementById('set-from').value;
+  quiz.settings.availableTo = document.getElementById('set-to').value;
+  quiz.settings.maxAttempts = parseInt(document.getElementById('set-maxattempts').value, 10) || 0;
+  quiz.settings.randomQuestionOrder = document.getElementById('set-randomq').checked;
+  quiz.settings.randomAnswerOrder = document.getElementById('set-randoma').checked;
+  quiz.settings.certificateEnabled = document.getElementById('set-cert').checked;
+  quiz.published = document.getElementById('set-published').checked;
+  quiz.accessType = document.getElementById('set-access').value;
+  quiz.linkPassword = document.getElementById('set-link-password').value;
+  DB.updateQuiz(quiz);
+  document.getElementById('quiz-title').textContent = 'Edit Quiz: ' + quiz.name;
+  alert('Quiz saved.');
+}
+
+function typeLabel(type) {
+  return { mc: 'Multiple Choice', mr: 'Multiple Response', tf: 'True/False', matching: 'Matching', short: 'Short Answer', essay: 'Essay', freetext: 'Free Text' }[type] || type;
+}
+
+function renderQuizQuestions() {
+  const container = document.getElementById('quiz-question-list');
+  const questions = quiz.questionIds.map(id => DB.getQuestion(id)).filter(Boolean);
+  if (!questions.length) {
+    container.innerHTML = '<div class="empty-state">No questions added yet.</div>';
+    return;
+  }
+  container.innerHTML = questions.map((q, i) => `
+    <div class="question-item">
+      <div class="flex-between">
+        <span class="qtype">${i+1}. ${typeLabel(q.type)} &middot; ${q.points} pt${q.points>1?'s':''}</span>
+        <div class="btn-row" style="margin:0;">
+          <button class="btn secondary small" ${i===0?'disabled':''} onclick="moveQuestion(${i},-1)">&uarr;</button>
+          <button class="btn secondary small" ${i===questions.length-1?'disabled':''} onclick="moveQuestion(${i},1)">&darr;</button>
+          <button class="btn danger small" onclick="removeFromQuiz('${q.id}')">Remove</button>
+        </div>
+      </div>
+      <p style="margin:8px 0 0;">${escapeHtml(q.text)}</p>
+    </div>
+  `).join('');
+}
+
+window.moveQuestion = function (index, dir) {
+  const newIndex = index + dir;
+  if (newIndex < 0 || newIndex >= quiz.questionIds.length) return;
+  const arr = quiz.questionIds;
+  [arr[index], arr[newIndex]] = [arr[newIndex], arr[index]];
+  DB.updateQuiz(quiz);
+  renderQuizQuestions();
+};
+window.removeFromQuiz = function (id) {
+  quiz.questionIds = quiz.questionIds.filter(qid => qid !== id);
+  DB.updateQuiz(quiz);
+  renderQuizQuestions();
+};
+
+function setupQuestionTab() {
+  document.getElementById('add-from-bank-btn').addEventListener('click', openBankModal);
+  document.getElementById('bank-close-btn').addEventListener('click', () => document.getElementById('bank-overlay').style.display = 'none');
+  document.getElementById('bank-search').addEventListener('input', renderBankList);
+  document.getElementById('bank-add-selected-btn').addEventListener('click', () => {
+    const checked = Array.from(document.querySelectorAll('.bank-check:checked')).map(c => c.value);
+    checked.forEach(id => { if (!quiz.questionIds.includes(id)) quiz.questionIds.push(id); });
+    DB.updateQuiz(quiz);
+    document.getElementById('bank-overlay').style.display = 'none';
+    renderQuizQuestions();
+  });
+
+  document.getElementById('random-pool-btn').addEventListener('click', openRandomModal);
+  document.getElementById('random-cancel-btn').addEventListener('click', () => document.getElementById('random-overlay').style.display = 'none');
+  document.getElementById('random-confirm-btn').addEventListener('click', () => {
+    const cat = document.getElementById('random-category').value;
+    const count = parseInt(document.getElementById('random-count').value, 10) || 1;
+    let pool = DB.getQuestions().filter(q => !quiz.questionIds.includes(q.id));
+    if (cat) pool = pool.filter(q => q.category === cat);
+    const picked = shuffle(pool).slice(0, count);
+    picked.forEach(q => quiz.questionIds.push(q.id));
+    DB.updateQuiz(quiz);
+    document.getElementById('random-overlay').style.display = 'none';
+    renderQuizQuestions();
+    alert('Added ' + picked.length + ' random question(s).');
+  });
+
+  document.getElementById('create-new-btn').addEventListener('click', () => {
+    document.getElementById('editor-overlay').style.display = 'block';
+    document.getElementById('q-type').value = 'mc';
+    document.getElementById('q-text').value = '';
+    document.getElementById('q-points').value = 1;
+    document.getElementById('q-category').value = '';
+    document.getElementById('q-media').value = '';
+    renderTypeSpecific('mc');
+  });
+  document.getElementById('cancel-q-btn').addEventListener('click', () => document.getElementById('editor-overlay').style.display = 'none');
+  document.getElementById('q-type').addEventListener('change', e => renderTypeSpecific(e.target.value));
+  document.getElementById('save-q-btn').addEventListener('click', saveNewQuestion);
+
+  document.getElementById('import-csv-btn').addEventListener('click', () => document.getElementById('csv-file').click());
+  document.getElementById('csv-file').addEventListener('change', handleCsvImport);
+}
+
+function openBankModal() {
+  document.getElementById('bank-overlay').style.display = 'block';
+  document.getElementById('bank-search').value = '';
+  renderBankList();
+}
+function renderBankList() {
+  const search = document.getElementById('bank-search').value.toLowerCase();
+  let list = DB.getQuestions();
+  if (search) list = list.filter(q => q.text.toLowerCase().includes(search));
+  document.getElementById('bank-list').innerHTML = list.map(q => `
+    <div class="option-row">
+      <input type="checkbox" class="bank-check" value="${q.id}" ${quiz.questionIds.includes(q.id) ? 'disabled checked' : ''}>
+      <span><strong>${typeLabel(q.type)}</strong> &mdash; ${escapeHtml(q.text)}</span>
+    </div>`).join('') || '<p class="muted">No questions found.</p>';
+}
+
+function openRandomModal() {
+  document.getElementById('random-overlay').style.display = 'block';
+  const cats = Array.from(new Set(DB.getQuestions().map(q => q.category).filter(Boolean))).sort();
+  document.getElementById('random-category').innerHTML = '<option value="">Any Category</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+}
+
+function renderTypeSpecific(type) {
+  const wrap = document.getElementById('type-specific');
+  if (type === 'mc' || type === 'mr') {
+    wrap.innerHTML = '<label>Options (check correct)</label>' + ['a','b','c','d'].map((id,i) => `
+      <div class="option-row">
+        <input type="${type==='mr'?'checkbox':'radio'}" name="opt-correct" value="${id}">
+        <input type="text" class="opt-text" data-id="${id}" placeholder="Option ${i+1}" style="flex:1;">
+      </div>`).join('');
+  } else if (type === 'tf') {
+    wrap.innerHTML = `<label>Correct Answer</label>
+      <div class="option-row"><input type="radio" name="tf-correct" value="a" checked> True</div>
+      <div class="option-row"><input type="radio" name="tf-correct" value="b"> False</div>`;
+  } else if (type === 'matching') {
+    wrap.innerHTML = '<label>Matching Pairs</label><div id="pairs-rows">' +
+      [0,1].map(() => `<div class="option-row"><input type="text" class="pair-left" placeholder="Item"><span>&rarr;</span><input type="text" class="pair-right" placeholder="Match"></div>`).join('') +
+      '</div><button type="button" class="btn secondary small" id="add-pair-btn">+ Add Pair</button>';
+    setTimeout(() => {
+      document.getElementById('add-pair-btn').addEventListener('click', () => {
+        document.getElementById('pairs-rows').insertAdjacentHTML('beforeend', `<div class="option-row"><input type="text" class="pair-left" placeholder="Item"><span>&rarr;</span><input type="text" class="pair-right" placeholder="Match"></div>`);
+      });
+    }, 0);
+  } else if (type === 'short') {
+    wrap.innerHTML = '<label>Acceptable Answers (one per line)</label><textarea id="short-answers"></textarea>';
+  } else {
+    wrap.innerHTML = '<p class="muted">Essay / free text answers are graded manually after submission.</p>';
+  }
+}
+
+function saveNewQuestion() {
+  const type = document.getElementById('q-type').value;
+  const text = document.getElementById('q-text').value.trim();
+  if (!text) { alert('Question text is required.'); return; }
+  const q = {
+    id: uid('q'), type, text,
+    points: parseInt(document.getElementById('q-points').value, 10) || 1,
+    category: document.getElementById('q-category').value.trim(),
+    media: document.getElementById('q-media').value.trim() || null
+  };
+  if (type === 'mc' || type === 'mr') {
+    const optTexts = Array.from(document.querySelectorAll('.opt-text'));
+    const options = optTexts.map(inp => ({ id: inp.dataset.id, text: inp.value.trim() })).filter(o => o.text);
+    const checked = Array.from(document.querySelectorAll('input[name=opt-correct]:checked')).map(i => i.value);
+    if (!options.length || !checked.length) { alert('Provide options and mark at least one correct answer.'); return; }
+    q.options = options;
+    q.correctOptionIds = checked.filter(c => options.some(o => o.id === c));
+  } else if (type === 'tf') {
+    q.options = [{ id: 'a', text: 'True' }, { id: 'b', text: 'False' }];
+    q.correctOptionIds = [document.querySelector('input[name=tf-correct]:checked').value];
+  } else if (type === 'matching') {
+    const lefts = Array.from(document.querySelectorAll('.pair-left'));
+    const rights = Array.from(document.querySelectorAll('.pair-right'));
+    const pairs = lefts.map((l, i) => ({ left: l.value.trim(), right: rights[i].value.trim() })).filter(p => p.left && p.right);
+    if (pairs.length < 2) { alert('Provide at least 2 matching pairs.'); return; }
+    q.pairs = pairs;
+  } else if (type === 'short') {
+    const answers = document.getElementById('short-answers').value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (!answers.length) { alert('Provide at least one acceptable answer.'); return; }
+    q.acceptableAnswers = answers;
+  }
+  DB.addQuestion(q);
+  quiz.questionIds.push(q.id);
+  DB.updateQuiz(quiz);
+  document.getElementById('editor-overlay').style.display = 'none';
+  renderQuizQuestions();
+}
+
+function handleCsvImport(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const rows = parseCsv(reader.result);
+    let count = 0;
+    rows.forEach(row => {
+      const type = (row.type || 'mc').trim();
+      if (!row.text) return;
+      const q = { id: uid('q'), type, text: row.text, points: parseInt(row.points,10) || 1, category: row.category || '', media: null };
+      if (type === 'mc' || type === 'mr' || type === 'tf') {
+        const opts = [row.option1, row.option2, row.option3, row.option4].filter(Boolean).map((t,i) => ({ id: String.fromCharCode(97+i), text: t }));
+        const nums = (row.correctOptionNumbers || '').split(';').map(s => parseInt(s.trim(),10)).filter(n => !isNaN(n));
+        q.options = opts;
+        q.correctOptionIds = nums.map(n => opts[n-1] && opts[n-1].id).filter(Boolean);
+      } else if (type === 'short') {
+        q.acceptableAnswers = (row.acceptableAnswers || '').split(';').map(s => s.trim()).filter(Boolean);
+      }
+      DB.addQuestion(q);
+      quiz.questionIds.push(q.id);
+      count++;
+    });
+    DB.updateQuiz(quiz);
+    alert('Imported and added ' + count + ' question(s) to this quiz.');
+    renderQuizQuestions();
+    e.target.value = '';
+  };
+  reader.readAsText(file);
+}
+</script>
+</body>
+</html>

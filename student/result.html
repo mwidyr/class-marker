@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Result &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Student</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container" id="content"></div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('student');
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (student)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  const attemptId = qs('attemptId');
+  const att = DB.getAttempt(attemptId);
+  const content = document.getElementById('content');
+
+  if (!att || att.userId !== user.id) {
+    content.innerHTML = '<div class="empty-state">Result not found.</div>';
+  } else {
+    const quiz = DB.getQuiz(att.quizId);
+    let html = `<div class="card">
+      <h1>${escapeHtml(quiz ? quiz.name : 'Quiz')}</h1>
+      <div class="grid cols-3">
+        <div class="stat"><div class="value">${Math.round(att.percentage)}%</div><div class="label">Score</div></div>
+        <div class="stat"><div class="value">${att.score} / ${att.maxScore}</div><div class="label">Points</div></div>
+        <div class="stat"><div class="value">${formatSeconds(att.timeTakenSeconds)}</div><div class="label">Time Taken</div></div>
+      </div>
+      <p style="margin-top:16px;">
+        ${att.status === 'submitted' && att.hasUngraded ? '<span class="badge pending">Pending manual review for some questions</span>' : (att.passed ? '<span class="badge pass">PASS</span>' : '<span class="badge fail">FAIL</span>')}
+      </p>`;
+
+    if (att.passed && quiz && quiz.settings.certificateEnabled) {
+      html += `<div class="card" style="border:2px solid var(--green); text-align:center;">
+        <h2>🎓 Certificate of Completion</h2>
+        <p>This certifies that <strong>${escapeHtml(user.name)}</strong> has successfully passed</p>
+        <p><strong>${escapeHtml(quiz.name)}</strong> with a score of ${Math.round(att.percentage)}%.</p>
+        <p class="muted">Issued ${formatDate(att.submittedAt)}</p>
+      </div>`;
+    }
+    html += `</div>`;
+
+    if (quiz) {
+      html += `<h2>Question Breakdown</h2>`;
+      quiz.questionIds.forEach((qid, i) => {
+        const q = DB.getQuestion(qid);
+        if (!q) return;
+        const pq = att.perQuestion[qid] || {};
+        const ans = att.answers[qid];
+        let statusBadge;
+        if (pq.needsGrading) statusBadge = '<span class="badge pending">Pending Review</span>';
+        else if (pq.correct === true) statusBadge = '<span class="badge pass">Correct</span>';
+        else if (pq.correct === false) statusBadge = '<span class="badge fail">Incorrect</span>';
+        else statusBadge = '';
+        html += `<div class="question-item">
+          <span class="qtype">${i+1}. ${q.type.toUpperCase()} &middot; ${pq.pointsEarned != null ? pq.pointsEarned : 0}/${q.points} pts</span>
+          <p><strong>${escapeHtml(q.text)}</strong></p>
+          <p class="muted">Your answer: ${escapeHtml(formatAnswer(q, ans))}</p>
+          ${statusBadge}
+        </div>`;
+      });
+    }
+    content.innerHTML = html;
+  }
+}
+
+function formatAnswer(q, ans) {
+  if (ans == null) return '(no answer)';
+  if (q.type === 'mc' || q.type === 'tf' || q.type === 'mr') {
+    const ids = Array.isArray(ans) ? ans : [ans];
+    return ids.map(id => (q.options.find(o => o.id === id) || {}).text || id).join(', ') || '(no answer)';
+  }
+  if (q.type === 'matching') {
+    return q.pairs.map((p, i) => p.left + ' → ' + (ans[i] || '?')).join('; ');
+  }
+  if (Array.isArray(ans)) return ans.join(', ') || '(no answer)';
+  return String(ans) || '(no answer)';
+}
+</script>
+</body>
+</html>

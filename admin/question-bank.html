@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Question Bank &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Admin</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <a href="quizzes.html">Quizzes</a>
+    <a href="question-bank.html">Question Bank</a>
+    <a href="results.html">Results</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container">
+  <div class="flex-between">
+    <h1>Question Bank</h1>
+    <div class="btn-row" style="margin:0;">
+      <button class="btn secondary small" id="import-btn">Import CSV</button>
+      <button class="btn secondary small" id="export-btn">Export CSV</button>
+      <button class="btn small" id="new-btn">+ New Question</button>
+    </div>
+  </div>
+  <input type="file" id="csv-file" accept=".csv" style="display:none;">
+
+  <div class="card">
+    <div class="grid cols-3" style="margin-bottom:0;">
+      <div>
+        <label>Search</label>
+        <input type="text" id="search-input" placeholder="Search text...">
+      </div>
+      <div>
+        <label>Category</label>
+        <select id="category-filter"><option value="">All Categories</option></select>
+      </div>
+      <div>
+        <label>Type</label>
+        <select id="type-filter">
+          <option value="">All Types</option>
+          <option value="mc">Multiple Choice</option>
+          <option value="mr">Multiple Response</option>
+          <option value="tf">True/False</option>
+          <option value="matching">Matching</option>
+          <option value="short">Short Answer</option>
+          <option value="essay">Essay</option>
+          <option value="freetext">Free Text</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div id="question-list"></div>
+</div>
+
+<!-- Question Editor Modal -->
+<div id="editor-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; overflow:auto;">
+  <div class="container narrow" style="max-width:640px; margin-top:40px;">
+    <div class="card">
+      <h2 id="editor-title">New Question</h2>
+      <input type="hidden" id="q-id">
+      <label>Question Type</label>
+      <select id="q-type">
+        <option value="mc">Multiple Choice (single answer)</option>
+        <option value="mr">Multiple Response (multiple answers)</option>
+        <option value="tf">True / False</option>
+        <option value="matching">Matching</option>
+        <option value="short">Short Answer</option>
+        <option value="essay">Essay</option>
+        <option value="freetext">Free Text</option>
+      </select>
+
+      <label>Question Text</label>
+      <textarea id="q-text" placeholder="Enter the question..."></textarea>
+
+      <div class="grid cols-2">
+        <div>
+          <label>Points</label>
+          <input type="number" id="q-points" value="1" min="1">
+        </div>
+        <div>
+          <label>Category</label>
+          <input type="text" id="q-category" placeholder="e.g. Math">
+        </div>
+      </div>
+
+      <label>Media URL (image, audio, video, or document link &mdash; optional)</label>
+      <input type="text" id="q-media" placeholder="https://...">
+
+      <div id="type-specific"></div>
+
+      <div class="btn-row">
+        <button class="btn" id="save-q-btn">Save Question</button>
+        <button class="btn secondary" id="cancel-q-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('admin');
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (admin)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  function refreshCategoryFilter() {
+    const cats = Array.from(new Set(DB.getQuestions().map(q => q.category).filter(Boolean))).sort();
+    const sel = document.getElementById('category-filter');
+    const current = sel.value;
+    sel.innerHTML = '<option value="">All Categories</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    sel.value = current;
+  }
+
+  function typeLabel(type) {
+    return { mc: 'Multiple Choice', mr: 'Multiple Response', tf: 'True/False', matching: 'Matching', short: 'Short Answer', essay: 'Essay', freetext: 'Free Text' }[type] || type;
+  }
+
+  function renderList() {
+    refreshCategoryFilter();
+    const search = document.getElementById('search-input').value.toLowerCase();
+    const cat = document.getElementById('category-filter').value;
+    const type = document.getElementById('type-filter').value;
+    let list = DB.getQuestions();
+    if (search) list = list.filter(q => q.text.toLowerCase().includes(search));
+    if (cat) list = list.filter(q => q.category === cat);
+    if (type) list = list.filter(q => q.type === type);
+
+    const container = document.getElementById('question-list');
+    if (!list.length) {
+      container.innerHTML = '<div class="empty-state">No questions found. Click "New Question" to add one.</div>';
+      return;
+    }
+    container.innerHTML = list.map(q => `
+      <div class="question-item">
+        <div class="flex-between">
+          <span class="qtype">${typeLabel(q.type)} &middot; ${q.points} pt${q.points > 1 ? 's' : ''}${q.category ? ' &middot; ' + escapeHtml(q.category) : ''}</span>
+          <div class="btn-row" style="margin:0;">
+            <button class="btn secondary small" onclick="editQuestion('${q.id}')">Edit</button>
+            <button class="btn danger small" onclick="removeQuestion('${q.id}')">Delete</button>
+          </div>
+        </div>
+        <p style="margin:8px 0 0;">${escapeHtml(q.text)}</p>
+        ${q.media ? `<p class="muted">Media: ${escapeHtml(q.media)}</p>` : ''}
+      </div>
+    `).join('');
+  }
+
+  document.getElementById('search-input').addEventListener('input', renderList);
+  document.getElementById('category-filter').addEventListener('change', renderList);
+  document.getElementById('type-filter').addEventListener('change', renderList);
+
+  function renderTypeSpecific(type, q) {
+    const wrap = document.getElementById('type-specific');
+    q = q || {};
+    if (type === 'mc' || type === 'mr') {
+      const options = q.options && q.options.length ? q.options : [{id:'a',text:''},{id:'b',text:''},{id:'c',text:''},{id:'d',text:''}];
+      wrap.innerHTML = '<label>Options (check the correct answer' + (type === 'mr' ? 's' : '') + ')</label>' +
+        options.map((o, i) => `
+          <div class="option-row">
+            <input type="${type === 'mr' ? 'checkbox' : 'radio'}" name="opt-correct" value="${o.id}" ${ (q.correctOptionIds||[]).includes(o.id) ? 'checked' : ''}>
+            <input type="text" class="opt-text" data-id="${o.id}" value="${escapeHtml(o.text)}" placeholder="Option ${i+1}" style="flex:1;">
+          </div>`).join('');
+    } else if (type === 'tf') {
+      const correct = (q.correctOptionIds || [])[0] || 'a';
+      wrap.innerHTML = `<label>Correct Answer</label>
+        <div class="option-row"><input type="radio" name="tf-correct" value="a" ${correct==='a'?'checked':''}> True</div>
+        <div class="option-row"><input type="radio" name="tf-correct" value="b" ${correct==='b'?'checked':''}> False</div>`;
+    } else if (type === 'matching') {
+      const pairs = q.pairs && q.pairs.length ? q.pairs : [{left:'',right:''},{left:'',right:''}];
+      wrap.innerHTML = '<label>Matching Pairs</label><div id="pairs-rows">' +
+        pairs.map((p,i) => `<div class="option-row">
+            <input type="text" class="pair-left" value="${escapeHtml(p.left)}" placeholder="Item">
+            <span>&rarr;</span>
+            <input type="text" class="pair-right" value="${escapeHtml(p.right)}" placeholder="Match">
+          </div>`).join('') + '</div>' +
+        '<button type="button" class="btn secondary small" id="add-pair-btn">+ Add Pair</button>';
+      setTimeout(() => {
+        document.getElementById('add-pair-btn').addEventListener('click', () => {
+          document.getElementById('pairs-rows').insertAdjacentHTML('beforeend', `<div class="option-row">
+            <input type="text" class="pair-left" placeholder="Item">
+            <span>&rarr;</span>
+            <input type="text" class="pair-right" placeholder="Match">
+          </div>`);
+        });
+      }, 0);
+    } else if (type === 'short') {
+      wrap.innerHTML = `<label>Acceptable Answers (one per line)</label>
+        <textarea id="short-answers" placeholder="Paris">${escapeHtml((q.acceptableAnswers||[]).join('\n'))}</textarea>`;
+    } else {
+      wrap.innerHTML = '<p class="muted">Essay / free text answers are graded manually by an admin after submission.</p>';
+    }
+  }
+
+  document.getElementById('q-type').addEventListener('change', (e) => renderTypeSpecific(e.target.value));
+
+  function openEditor(q) {
+    document.getElementById('editor-overlay').style.display = 'block';
+    document.getElementById('editor-title').textContent = q ? 'Edit Question' : 'New Question';
+    document.getElementById('q-id').value = q ? q.id : '';
+    document.getElementById('q-type').value = q ? q.type : 'mc';
+    document.getElementById('q-text').value = q ? q.text : '';
+    document.getElementById('q-points').value = q ? q.points : 1;
+    document.getElementById('q-category').value = q ? (q.category || '') : '';
+    document.getElementById('q-media').value = q ? (q.media || '') : '';
+    renderTypeSpecific(q ? q.type : 'mc', q);
+  }
+
+  document.getElementById('new-btn').addEventListener('click', () => openEditor(null));
+  document.getElementById('cancel-q-btn').addEventListener('click', () => { document.getElementById('editor-overlay').style.display = 'none'; });
+
+  window.editQuestion = function (id) {
+    openEditor(DB.getQuestion(id));
+  };
+  window.removeQuestion = function (id) {
+    if (!confirm('Delete this question? It will be removed from the bank but stay in quizzes that already included it.')) return;
+    DB.deleteQuestion(id);
+    renderList();
+  };
+
+  document.getElementById('save-q-btn').addEventListener('click', () => {
+    const type = document.getElementById('q-type').value;
+    const text = document.getElementById('q-text').value.trim();
+    if (!text) { alert('Question text is required.'); return; }
+    const id = document.getElementById('q-id').value || uid('q');
+    const base = {
+      id, type,
+      text,
+      points: parseInt(document.getElementById('q-points').value, 10) || 1,
+      category: document.getElementById('q-category').value.trim(),
+      media: document.getElementById('q-media').value.trim() || null
+    };
+
+    if (type === 'mc' || type === 'mr') {
+      const optTexts = Array.from(document.querySelectorAll('.opt-text'));
+      const options = optTexts.map(inp => ({ id: inp.dataset.id, text: inp.value.trim() })).filter(o => o.text);
+      const checked = Array.from(document.querySelectorAll('input[name=opt-correct]:checked')).map(i => i.value);
+      if (!options.length || !checked.length) { alert('Provide options and mark at least one correct answer.'); return; }
+      base.options = options;
+      base.correctOptionIds = checked.filter(c => options.some(o => o.id === c));
+    } else if (type === 'tf') {
+      base.options = [{ id: 'a', text: 'True' }, { id: 'b', text: 'False' }];
+      base.correctOptionIds = [document.querySelector('input[name=tf-correct]:checked').value];
+    } else if (type === 'matching') {
+      const lefts = Array.from(document.querySelectorAll('.pair-left'));
+      const rights = Array.from(document.querySelectorAll('.pair-right'));
+      const pairs = lefts.map((l, i) => ({ left: l.value.trim(), right: rights[i].value.trim() })).filter(p => p.left && p.right);
+      if (pairs.length < 2) { alert('Provide at least 2 matching pairs.'); return; }
+      base.pairs = pairs;
+    } else if (type === 'short') {
+      const answers = document.getElementById('short-answers').value.split('\n').map(s => s.trim()).filter(Boolean);
+      if (!answers.length) { alert('Provide at least one acceptable answer.'); return; }
+      base.acceptableAnswers = answers;
+    }
+
+    if (document.getElementById('q-id').value) {
+      DB.updateQuestion(base);
+    } else {
+      DB.addQuestion(base);
+    }
+    document.getElementById('editor-overlay').style.display = 'none';
+    renderList();
+  });
+
+  document.getElementById('export-btn').addEventListener('click', () => {
+    const questions = DB.getQuestions();
+    const header = 'type,text,points,category,option1,option2,option3,option4,correctOptionNumbers,acceptableAnswers';
+    const rows = questions.map(q => {
+      const opts = q.options ? q.options.map(o => o.text) : [];
+      while (opts.length < 4) opts.push('');
+      const correctNums = q.options ? q.correctOptionIds.map(id => q.options.findIndex(o => o.id === id) + 1).join(';') : '';
+      return [q.type, csvEscape(q.text), q.points, csvEscape(q.category || ''), ...opts.map(csvEscape), correctNums, csvEscape((q.acceptableAnswers||[]).join(';'))].join(',');
+    });
+    downloadFile('question-bank.csv', [header, ...rows].join('\n'), 'text/csv');
+  });
+
+  document.getElementById('import-btn').addEventListener('click', () => document.getElementById('csv-file').click());
+  document.getElementById('csv-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rows = parseCsv(reader.result);
+      let count = 0;
+      rows.forEach(row => {
+        const type = (row.type || 'mc').trim();
+        if (!row.text) return;
+        const q = { id: uid('q'), type, text: row.text, points: parseInt(row.points,10) || 1, category: row.category || '', media: null };
+        if (type === 'mc' || type === 'mr' || type === 'tf') {
+          const opts = [row.option1, row.option2, row.option3, row.option4].filter(Boolean).map((t,i) => ({ id: String.fromCharCode(97+i), text: t }));
+          const nums = (row.correctOptionNumbers || '').split(';').map(s => parseInt(s.trim(),10)).filter(n => !isNaN(n));
+          q.options = opts;
+          q.correctOptionIds = nums.map(n => opts[n-1] && opts[n-1].id).filter(Boolean);
+        } else if (type === 'short') {
+          q.acceptableAnswers = (row.acceptableAnswers || '').split(';').map(s => s.trim()).filter(Boolean);
+        }
+        DB.addQuestion(q);
+        count++;
+      });
+      alert('Imported ' + count + ' question(s).');
+      renderList();
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  });
+
+  renderList();
+}
+</script>
+</body>
+</html>

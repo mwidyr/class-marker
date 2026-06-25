@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Dashboard &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Student</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container">
+  <h1>Available Quizzes</h1>
+  <div id="quiz-list" class="grid cols-2"></div>
+
+  <h2 style="margin-top:36px;">My Results</h2>
+  <table>
+    <thead><tr><th>Quiz</th><th>Submitted</th><th>Score</th><th>Result</th><th></th></tr></thead>
+    <tbody id="result-rows"></tbody>
+  </table>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('student');
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (student)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  function now() { return new Date(); }
+  function withinWindow(quiz) {
+    const from = quiz.settings.availableFrom ? new Date(quiz.settings.availableFrom) : null;
+    const to = quiz.settings.availableTo ? new Date(quiz.settings.availableTo) : null;
+    const n = now();
+    if (from && n < from) return false;
+    if (to && n > to) return false;
+    return true;
+  }
+
+  const quizzes = DB.getQuizzes().filter(q => q.published && q.accessType === 'all');
+  const myAttempts = DB.getAttemptsForUser(user.id);
+
+  document.getElementById('quiz-list').innerHTML = quizzes.length ? quizzes.map(q => {
+    const attemptsUsed = myAttempts.filter(a => a.quizId === q.id && a.status !== 'in-progress').length;
+    const inProgress = myAttempts.find(a => a.quizId === q.id && a.status === 'in-progress');
+    const maxReached = q.settings.maxAttempts > 0 && attemptsUsed >= q.settings.maxAttempts;
+    const open = withinWindow(q);
+    let actionHtml;
+    if (inProgress) {
+      actionHtml = `<a class="btn" href="quiz.html?id=${q.id}">Continue Attempt</a>`;
+    } else if (!open) {
+      actionHtml = `<span class="badge pending">Not currently available</span>`;
+    } else if (maxReached) {
+      actionHtml = `<span class="badge fail">No attempts remaining</span>`;
+    } else {
+      actionHtml = `<a class="btn" href="quiz.html?id=${q.id}">${attemptsUsed > 0 ? 'Retake Quiz' : 'Start Quiz'}</a>`;
+    }
+    return `<div class="card">
+      <h3>${escapeHtml(q.name)}</h3>
+      <p class="muted">${escapeHtml(q.description || '')}</p>
+      <p class="muted">${q.questionIds.length} question(s) &middot; Pass mark ${q.settings.passMark}% ${q.settings.timeLimitMinutes ? '&middot; ' + q.settings.timeLimitMinutes + ' min' : ''}</p>
+      <p class="muted">Attempts: ${attemptsUsed}${q.settings.maxAttempts ? ' / ' + q.settings.maxAttempts : ' (unlimited)'}</p>
+      ${actionHtml}
+    </div>`;
+  }).join('') : '<div class="empty-state">No quizzes are currently assigned to you.</div>';
+
+  const submitted = myAttempts.filter(a => a.status !== 'in-progress').sort((a,b) => new Date(b.submittedAt) - new Date(a.submittedAt));
+  document.getElementById('result-rows').innerHTML = submitted.length ? submitted.map(a => {
+    const quiz = DB.getQuiz(a.quizId);
+    return `<tr>
+      <td>${escapeHtml(quiz ? quiz.name : 'Deleted Quiz')}</td>
+      <td>${formatDate(a.submittedAt)}</td>
+      <td>${Math.round(a.percentage)}%</td>
+      <td>${a.status === 'submitted' && a.hasUngraded ? '<span class="badge pending">Pending Review</span>' : (a.passed ? '<span class="badge pass">Pass</span>' : '<span class="badge fail">Fail</span>')}</td>
+      <td><a href="result.html?attemptId=${a.id}">View</a></td>
+    </tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty-state">You have not completed any quizzes yet.</td></tr>';
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Results &amp; Analytics &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Admin</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <a href="quizzes.html">Quizzes</a>
+    <a href="question-bank.html">Question Bank</a>
+    <a href="results.html">Results</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container">
+  <div class="flex-between">
+    <h1>Results &amp; Analytics</h1>
+    <button class="btn secondary small" id="export-csv-btn">Export CSV</button>
+  </div>
+
+  <div class="card">
+    <div class="grid cols-3" style="margin-bottom:0;">
+      <div>
+        <label>Quiz</label>
+        <select id="filter-quiz"><option value="">All Quizzes</option></select>
+      </div>
+      <div>
+        <label>Student</label>
+        <select id="filter-student"><option value="">All Students</option></select>
+      </div>
+      <div>
+        <label>Status</label>
+        <select id="filter-status">
+          <option value="">All</option>
+          <option value="in-progress">In Progress</option>
+          <option value="submitted">Needs Grading</option>
+          <option value="graded">Graded</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div id="analytics-section"></div>
+
+  <div class="card">
+    <h3>Attempts</h3>
+    <table>
+      <thead><tr><th>Student</th><th>Quiz</th><th>Started</th><th>Status</th><th>Score</th><th>Result</th><th></th></tr></thead>
+      <tbody id="attempt-rows"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Grading Modal -->
+<div id="grade-overlay" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:50; overflow:auto;">
+  <div class="container" style="max-width:750px; margin-top:30px;">
+    <div class="card" id="grade-content"></div>
+  </div>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('admin');
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (admin)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  const quizzes = DB.getQuizzes();
+  const students = DB.getUsers().filter(u => u.role === 'student');
+
+  document.getElementById('filter-quiz').innerHTML += quizzes.map(q => `<option value="${q.id}">${escapeHtml(q.name)}</option>`).join('');
+  document.getElementById('filter-student').innerHTML += students.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+
+  ['filter-quiz', 'filter-student', 'filter-status'].forEach(id => document.getElementById(id).addEventListener('change', render));
+
+  function statusBadge(att) {
+    if (att.status === 'in-progress') return '<span class="badge pending">In Progress</span>';
+    if (att.status === 'submitted') return '<span class="badge pending">Needs Grading</span>';
+    return att.passed ? '<span class="badge pass">Graded</span>' : '<span class="badge fail">Graded</span>';
+  }
+  function resultBadge(att) {
+    if (att.status === 'in-progress') return '-';
+    if (att.status === 'submitted' && att.hasUngraded) return '<span class="muted">Pending</span>';
+    return att.passed ? '<span class="badge pass">Pass</span>' : '<span class="badge fail">Fail</span>';
+  }
+
+  function getFiltered() {
+    let attempts = DB.getAttempts();
+    const qf = document.getElementById('filter-quiz').value;
+    const sf = document.getElementById('filter-student').value;
+    const stf = document.getElementById('filter-status').value;
+    if (qf) attempts = attempts.filter(a => a.quizId === qf);
+    if (sf) attempts = attempts.filter(a => a.userId === sf);
+    if (stf) attempts = attempts.filter(a => a.status === stf);
+    return attempts.slice().sort((a,b) => new Date(b.startedAt) - new Date(a.startedAt));
+  }
+
+  function render() {
+    const attempts = getFiltered();
+    const tbody = document.getElementById('attempt-rows');
+    if (!attempts.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No attempts match these filters.</td></tr>';
+    } else {
+      tbody.innerHTML = attempts.map(a => {
+        const quiz = DB.getQuiz(a.quizId);
+        return `<tr>
+          <td>${escapeHtml(a.userName)}</td>
+          <td>${escapeHtml(quiz ? quiz.name : 'Deleted Quiz')}</td>
+          <td>${formatDate(a.startedAt)}</td>
+          <td>${statusBadge(a)}</td>
+          <td>${a.status === 'in-progress' ? '-' : Math.round(a.percentage) + '%'}</td>
+          <td>${resultBadge(a)}</td>
+          <td><button class="btn secondary small" onclick="openGrade('${a.id}')">View</button></td>
+        </tr>`;
+      }).join('');
+    }
+    renderAnalytics();
+  }
+
+  function renderAnalytics() {
+    const qf = document.getElementById('filter-quiz').value;
+    const section = document.getElementById('analytics-section');
+    if (!qf) { section.innerHTML = ''; return; }
+    const quiz = DB.getQuiz(qf);
+    const attempts = DB.getAttemptsForQuiz(qf).filter(a => a.status !== 'in-progress');
+    if (!attempts.length) {
+      section.innerHTML = '<div class="card"><p class="muted">No submitted attempts yet for analytics.</p></div>';
+      return;
+    }
+    const avg = attempts.reduce((s,a) => s + a.percentage, 0) / attempts.length;
+    const passRate = (attempts.filter(a => a.passed).length / attempts.length) * 100;
+
+    const questionStats = {};
+    quiz.questionIds.forEach(qid => {
+      const q = DB.getQuestion(qid);
+      if (!q) return;
+      let correct = 0, total = 0;
+      attempts.forEach(a => {
+        const pq = a.perQuestion[qid];
+        if (pq && pq.correct !== null) { total++; if (pq.correct) correct++; }
+      });
+      questionStats[qid] = { text: q.text, category: q.category, correct, total, pct: total ? (correct/total*100) : null };
+    });
+
+    section.innerHTML = `
+      <div class="grid cols-3">
+        <div class="stat"><div class="value">${attempts.length}</div><div class="label">Submitted Attempts</div></div>
+        <div class="stat"><div class="value">${avg.toFixed(1)}%</div><div class="label">Average Score</div></div>
+        <div class="stat"><div class="value">${passRate.toFixed(0)}%</div><div class="label">Pass Rate</div></div>
+      </div>
+      <div class="card">
+        <h3>Question Performance</h3>
+        <table>
+          <thead><tr><th>Question</th><th>Category</th><th>Correct %</th></tr></thead>
+          <tbody>
+            ${Object.values(questionStats).map(s => `<tr>
+              <td>${escapeHtml(s.text)}</td>
+              <td>${escapeHtml(s.category || '-')}</td>
+              <td>${s.pct === null ? '<span class="muted">Manual grading</span>' : s.pct.toFixed(0) + '%'}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }
+
+  window.openGrade = function (attemptId) {
+    const att = DB.getAttempt(attemptId);
+    const quiz = DB.getQuiz(att.quizId);
+    const content = document.getElementById('grade-content');
+    let html = `<div class="flex-between"><h2>${escapeHtml(att.userName)} &mdash; ${escapeHtml(quiz ? quiz.name : 'Quiz')}</h2>
+      <button class="btn secondary small" id="close-grade-btn">Close</button></div>
+      <p class="muted">Submitted: ${formatDate(att.submittedAt)} &middot; Score: ${att.status === 'in-progress' ? '-' : Math.round(att.percentage) + '%'} ${att.status !== 'in-progress' ? (att.passed ? '<span class="badge pass">Pass</span>' : '<span class="badge fail">Fail</span>') : ''}</p>`;
+
+    if (quiz) {
+      quiz.questionIds.forEach((qid, i) => {
+        const q = DB.getQuestion(qid);
+        if (!q) return;
+        const pq = att.perQuestion[qid] || {};
+        const ans = att.answers[qid];
+        html += `<div class="question-item">
+          <span class="qtype">${i+1}. ${q.type.toUpperCase()} &middot; ${pq.pointsEarned != null ? pq.pointsEarned : 0}/${q.points} pts</span>
+          <p><strong>${escapeHtml(q.text)}</strong></p>
+          <p class="muted">Answer: ${escapeHtml(formatAnswer(q, ans))}</p>`;
+        if (pq.needsGrading) {
+          html += `<label>Award Points (max ${q.points})</label>
+            <input type="number" class="grade-points" data-qid="${qid}" min="0" max="${q.points}" value="${pq.pointsEarned || 0}">`;
+        } else {
+          html += `<p>${pq.correct === true ? '<span class="badge pass">Correct</span>' : pq.correct === false ? '<span class="badge fail">Incorrect</span>' : ''}</p>`;
+        }
+        html += `</div>`;
+      });
+      if (att.status === 'submitted') {
+        html += `<div class="btn-row"><button class="btn success" id="finalize-grade-btn">Save Grades &amp; Finalize</button></div>`;
+      }
+    }
+
+    content.innerHTML = html;
+    document.getElementById('grade-overlay').style.display = 'block';
+    document.getElementById('close-grade-btn').addEventListener('click', () => document.getElementById('grade-overlay').style.display = 'none');
+    const finalizeBtn = document.getElementById('finalize-grade-btn');
+    if (finalizeBtn) {
+      finalizeBtn.addEventListener('click', () => finalizeGrading(att.id));
+    }
+  };
+
+  function formatAnswer(q, ans) {
+    if (ans == null) return '(no answer)';
+    if (q.type === 'mc' || q.type === 'tf' || q.type === 'mr') {
+      const ids = Array.isArray(ans) ? ans : [ans];
+      return ids.map(id => (q.options.find(o => o.id === id) || {}).text || id).join(', ') || '(no answer)';
+    }
+    if (q.type === 'matching') {
+      return q.pairs.map((p, i) => p.left + ' &rarr; ' + (ans[i] || '?')).join('; ');
+    }
+    if (Array.isArray(ans)) return ans.join(', ') || '(no answer)';
+    return String(ans) || '(no answer)';
+  }
+
+  function finalizeGrading(attemptId) {
+    const att = DB.getAttempt(attemptId);
+    const quiz = DB.getQuiz(att.quizId);
+    document.querySelectorAll('.grade-points').forEach(inp => {
+      const qid = inp.dataset.qid;
+      const q = DB.getQuestion(qid);
+      let pts = parseFloat(inp.value);
+      if (isNaN(pts)) pts = 0;
+      pts = Math.max(0, Math.min(q.points, pts));
+      att.perQuestion[qid] = { correct: pts >= q.points, pointsEarned: pts, needsGrading: false };
+    });
+    let earned = 0, max = 0;
+    quiz.questionIds.forEach(qid => {
+      const q = DB.getQuestion(qid);
+      if (!q) return;
+      max += q.points;
+      earned += (att.perQuestion[qid] && att.perQuestion[qid].pointsEarned) || 0;
+    });
+    att.score = earned;
+    att.maxScore = max;
+    att.percentage = max ? (earned / max) * 100 : 0;
+    att.passed = att.percentage >= quiz.settings.passMark;
+    att.status = 'graded';
+    att.hasUngraded = false;
+    DB.updateAttempt(att);
+    document.getElementById('grade-overlay').style.display = 'none';
+    render();
+  }
+
+  document.getElementById('export-csv-btn').addEventListener('click', () => {
+    const attempts = getFiltered();
+    const header = 'Student,Email,Quiz,Started,Submitted,Status,Score%,Result';
+    const rows = attempts.map(a => {
+      const quiz = DB.getQuiz(a.quizId);
+      const stu = DB.getUsers().find(u => u.id === a.userId);
+      return [csvEscape(a.userName), csvEscape(stu ? stu.email : ''), csvEscape(quiz ? quiz.name : ''), a.startedAt, a.submittedAt || '', a.status, a.status==='in-progress'?'':Math.round(a.percentage), a.status==='in-progress'?'':(a.passed?'Pass':'Fail')].join(',');
+    });
+    downloadFile('results.csv', [header, ...rows].join('\n'), 'text/csv');
+  });
+
+  render();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Take Quiz &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="timer-box" id="timer-box" style="display:none;">
+  <div><strong id="quiz-name-label"></strong></div>
+  <div class="time" id="time-display"></div>
+</div>
+
+<div class="container" id="intro-screen">
+  <div class="card">
+    <h1 id="intro-title"></h1>
+    <p id="intro-desc" class="muted"></p>
+    <ul id="intro-meta" class="muted"></ul>
+    <div id="password-section" style="display:none;">
+      <label>This quiz is password protected</label>
+      <input type="text" id="quiz-password">
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="start-btn">Start Quiz</button>
+      <a class="btn secondary" href="dashboard.html">Cancel</a>
+    </div>
+  </div>
+</div>
+
+<div class="container" id="quiz-screen" style="display:none;">
+  <div class="qnav" id="qnav"></div>
+  <div class="card" id="question-card"></div>
+  <div class="btn-row flex-between">
+    <div class="btn-row" style="margin:0;">
+      <button class="btn secondary" id="prev-btn">&larr; Previous</button>
+      <button class="btn secondary" id="bookmark-btn">☆ Bookmark</button>
+    </div>
+    <div class="btn-row" style="margin:0;">
+      <button class="btn secondary" id="next-btn">Next &rarr;</button>
+      <button class="btn success" id="submit-btn" style="display:none;">Submit Quiz</button>
+    </div>
+  </div>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('student');
+let quiz, attempt, orderedQuestionIds, optionOrder = {}, currentIndex = 0, timerInterval = null;
+
+if (user) {
+  const quizId = qs('id');
+  quiz = DB.getQuiz(quizId);
+  if (!quiz || !quiz.published) {
+    document.body.innerHTML = '<div class="container"><div class="empty-state">This quiz is not available.</div></div>';
+  } else {
+    initIntro();
+  }
+}
+
+function withinWindow(q) {
+  const from = q.settings.availableFrom ? new Date(q.settings.availableFrom) : null;
+  const to = q.settings.availableTo ? new Date(q.settings.availableTo) : null;
+  const n = new Date();
+  if (from && n < from) return false;
+  if (to && n > to) return false;
+  return true;
+}
+
+function initIntro() {
+  const myAttempts = DB.getAttemptsForUser(user.id).filter(a => a.quizId === quiz.id);
+  const inProgress = myAttempts.find(a => a.status === 'in-progress');
+  const submittedCount = myAttempts.filter(a => a.status !== 'in-progress').length;
+
+  if (!inProgress) {
+    if (!withinWindow(quiz)) {
+      document.body.innerHTML = '<div class="container"><div class="empty-state">This quiz is not currently available.</div></div>';
+      return;
+    }
+    if (quiz.settings.maxAttempts > 0 && submittedCount >= quiz.settings.maxAttempts) {
+      document.body.innerHTML = '<div class="container"><div class="empty-state">You have used all of your attempts for this quiz.</div></div>';
+      return;
+    }
+  }
+
+  document.getElementById('intro-title').textContent = quiz.name;
+  document.getElementById('intro-desc').textContent = quiz.description || '';
+  document.getElementById('intro-meta').innerHTML = [
+    quiz.questionIds.length + ' question(s)',
+    'Pass mark: ' + quiz.settings.passMark + '%',
+    quiz.settings.timeLimitMinutes ? 'Time limit: ' + quiz.settings.timeLimitMinutes + ' minutes' : 'No time limit',
+    quiz.settings.maxAttempts ? 'Max attempts: ' + quiz.settings.maxAttempts : 'Unlimited attempts'
+  ].map(s => '<li>' + s + '</li>').join('');
+
+  if (quiz.accessType === 'link' && quiz.linkPassword) {
+    document.getElementById('password-section').style.display = 'block';
+  }
+
+  document.getElementById('start-btn').addEventListener('click', () => {
+    if (quiz.accessType === 'link' && quiz.linkPassword) {
+      if (document.getElementById('quiz-password').value !== quiz.linkPassword) {
+        alert('Incorrect password.');
+        return;
+      }
+    }
+    beginAttempt(inProgress);
+  });
+
+  if (inProgress) {
+    document.getElementById('start-btn').textContent = 'Resume Quiz';
+  }
+}
+
+function beginAttempt(existing) {
+  if (existing) {
+    attempt = existing;
+    orderedQuestionIds = attempt.questionOrder;
+    optionOrder = attempt.optionOrder || {};
+  } else {
+    orderedQuestionIds = quiz.settings.randomQuestionOrder ? shuffle(quiz.questionIds) : quiz.questionIds.slice();
+    optionOrder = {};
+    orderedQuestionIds.forEach(qid => {
+      const q = DB.getQuestion(qid);
+      if (q && (q.type === 'mc' || q.type === 'mr' || q.type === 'tf') && quiz.settings.randomAnswerOrder) {
+        optionOrder[qid] = shuffle(q.options.map(o => o.id));
+      }
+    });
+    attempt = {
+      id: uid('att'), quizId: quiz.id, userId: user.id, userName: user.name,
+      answers: {}, bookmarked: [], perQuestion: {}, score: 0, maxScore: 0, percentage: 0, passed: false,
+      status: 'in-progress', startedAt: new Date().toISOString(), submittedAt: null, timeTakenSeconds: 0,
+      questionOrder: orderedQuestionIds, optionOrder
+    };
+    DB.addAttempt(attempt);
+  }
+  document.getElementById('intro-screen').style.display = 'none';
+  document.getElementById('quiz-screen').style.display = 'block';
+
+  if (quiz.settings.timeLimitMinutes > 0) {
+    document.getElementById('timer-box').style.display = 'flex';
+    document.getElementById('quiz-name-label').textContent = quiz.name;
+    startTimer();
+  }
+
+  renderNav();
+  renderQuestion(0);
+
+  document.getElementById('prev-btn').addEventListener('click', () => { saveCurrentAnswer(); if (currentIndex > 0) renderQuestion(currentIndex - 1); });
+  document.getElementById('next-btn').addEventListener('click', () => { saveCurrentAnswer(); if (currentIndex < orderedQuestionIds.length - 1) renderQuestion(currentIndex + 1); });
+  document.getElementById('bookmark-btn').addEventListener('click', toggleBookmark);
+  document.getElementById('submit-btn').addEventListener('click', () => { saveCurrentAnswer(); confirmSubmit(); });
+}
+
+function startTimer() {
+  const limitSec = quiz.settings.timeLimitMinutes * 60;
+  function tick() {
+    const elapsed = (new Date() - new Date(attempt.startedAt)) / 1000;
+    const remaining = limitSec - elapsed;
+    if (remaining <= 0) {
+      document.getElementById('time-display').textContent = '0m 00s';
+      clearInterval(timerInterval);
+      saveCurrentAnswer();
+      submitQuiz(true);
+      return;
+    }
+    const el = document.getElementById('time-display');
+    el.textContent = formatSeconds(remaining);
+    el.classList.toggle('low', remaining < 60);
+  }
+  tick();
+  timerInterval = setInterval(tick, 1000);
+}
+
+function renderNav() {
+  document.getElementById('qnav').innerHTML = orderedQuestionIds.map((qid, i) => {
+    const answered = attempt.answers[qid] != null;
+    const bookmarked = attempt.bookmarked.includes(qid);
+    return `<button class="${i===currentIndex?'current':''} ${answered?'answered':''} ${bookmarked?'bookmarked':''}" onclick="jumpTo(${i})">${i+1}</button>`;
+  }).join('');
+}
+
+window.jumpTo = function (i) {
+  saveCurrentAnswer();
+  renderQuestion(i);
+};
+
+function renderQuestion(index) {
+  currentIndex = index;
+  const qid = orderedQuestionIds[index];
+  const q = DB.getQuestion(qid);
+  const card = document.getElementById('question-card');
+  if (!q) { card.innerHTML = '<p>Question not found.</p>'; return; }
+
+  let mediaHtml = '';
+  if (q.media) {
+    if (/\.(mp4|webm|ogg)$/i.test(q.media)) mediaHtml = `<video src="${escapeHtml(q.media)}" controls style="max-width:100%;"></video>`;
+    else if (/\.(mp3|wav)$/i.test(q.media)) mediaHtml = `<audio src="${escapeHtml(q.media)}" controls></audio>`;
+    else if (/\.(png|jpg|jpeg|gif|webp)$/i.test(q.media)) mediaHtml = `<img src="${escapeHtml(q.media)}" style="max-width:100%;border-radius:8px;">`;
+    else mediaHtml = `<a href="${escapeHtml(q.media)}" target="_blank">View attached document</a>`;
+  }
+
+  const existingAns = attempt.answers[qid];
+  let bodyHtml = '';
+  if (q.type === 'mc' || q.type === 'mr' || q.type === 'tf') {
+    const order = optionOrder[qid] || q.options.map(o => o.id);
+    const inputType = q.type === 'mr' ? 'checkbox' : 'radio';
+    bodyHtml = order.map(oid => {
+      const opt = q.options.find(o => o.id === oid);
+      const checked = existingAns && existingAns.includes(oid) ? 'checked' : '';
+      return `<div class="option-row"><input type="${inputType}" name="answer" value="${oid}" ${checked}> ${escapeHtml(opt.text)}</div>`;
+    }).join('');
+  } else if (q.type === 'matching') {
+    bodyHtml = q.pairs.map((p, i) => {
+      const rightOptions = shuffleSeeded(q.pairs.map(pp => pp.right), qid + i);
+      const selected = existingAns ? existingAns[i] : '';
+      return `<div class="option-row">${escapeHtml(p.left)} &rarr;
+        <select class="match-select" data-index="${i}">
+          <option value="">-- choose --</option>
+          ${rightOptions.map(r => `<option value="${escapeHtml(r)}" ${selected===r?'selected':''}>${escapeHtml(r)}</option>`).join('')}
+        </select></div>`;
+    }).join('');
+  } else if (q.type === 'short') {
+    bodyHtml = `<input type="text" id="short-input" value="${escapeHtml(existingAns ? existingAns[0] : '')}" placeholder="Your answer">`;
+  } else {
+    bodyHtml = `<textarea id="text-input" rows="6" placeholder="Type your answer...">${escapeHtml(existingAns ? existingAns[0] : '')}</textarea>`;
+  }
+
+  card.innerHTML = `
+    <span class="qtype">Question ${index + 1} of ${orderedQuestionIds.length} &middot; ${q.points} pt${q.points>1?'s':''}</span>
+    <h3>${escapeHtml(q.text)}</h3>
+    ${mediaHtml}
+    <div style="margin-top:14px;">${bodyHtml}</div>
+  `;
+
+  document.getElementById('prev-btn').disabled = index === 0;
+  document.getElementById('next-btn').style.display = index === orderedQuestionIds.length - 1 ? 'none' : 'inline-block';
+  document.getElementById('submit-btn').style.display = index === orderedQuestionIds.length - 1 ? 'inline-block' : 'none';
+  document.getElementById('bookmark-btn').textContent = attempt.bookmarked.includes(qid) ? '★ Bookmarked' : '☆ Bookmark';
+  renderNav();
+}
+
+function shuffleSeeded(arr) { return shuffle(arr); }
+
+function saveCurrentAnswer() {
+  const qid = orderedQuestionIds[currentIndex];
+  const q = DB.getQuestion(qid);
+  if (!q) return;
+  let value = null;
+  if (q.type === 'mc' || q.type === 'mr' || q.type === 'tf') {
+    const checked = Array.from(document.querySelectorAll('input[name=answer]:checked')).map(i => i.value);
+    value = checked.length ? checked : null;
+  } else if (q.type === 'matching') {
+    const selects = Array.from(document.querySelectorAll('.match-select')).sort((a,b) => a.dataset.index - b.dataset.index);
+    const vals = selects.map(s => s.value);
+    value = vals.some(v => v) ? vals : null;
+  } else if (q.type === 'short') {
+    const v = document.getElementById('short-input').value.trim();
+    value = v ? [v] : null;
+  } else {
+    const v = document.getElementById('text-input').value.trim();
+    value = v ? [v] : null;
+  }
+  if (value) attempt.answers[qid] = value; else delete attempt.answers[qid];
+  DB.updateAttempt(attempt);
+}
+
+function toggleBookmark() {
+  saveCurrentAnswer();
+  const qid = orderedQuestionIds[currentIndex];
+  const idx = attempt.bookmarked.indexOf(qid);
+  if (idx >= 0) attempt.bookmarked.splice(idx, 1); else attempt.bookmarked.push(qid);
+  DB.updateAttempt(attempt);
+  renderQuestion(currentIndex);
+}
+
+function confirmSubmit() {
+  const unanswered = orderedQuestionIds.filter(qid => attempt.answers[qid] == null).length;
+  const msg = unanswered ? `You have ${unanswered} unanswered question(s). Submit anyway?` : 'Submit your quiz now?';
+  if (confirm(msg)) submitQuiz(false);
+}
+
+function submitQuiz(autoSubmitted) {
+  if (timerInterval) clearInterval(timerInterval);
+  let earned = 0, max = 0, hasUngraded = false;
+  orderedQuestionIds.forEach(qid => {
+    const q = DB.getQuestion(qid);
+    if (!q) return;
+    const result = gradeAnswer(q, attempt.answers[qid]);
+    attempt.perQuestion[qid] = result;
+    max += q.points;
+    earned += result.pointsEarned;
+    if (result.needsGrading) hasUngraded = true;
+  });
+  attempt.score = earned;
+  attempt.maxScore = max;
+  attempt.percentage = max ? (earned / max) * 100 : 0;
+  attempt.passed = !hasUngraded && attempt.percentage >= quiz.settings.passMark;
+  attempt.status = hasUngraded ? 'submitted' : 'graded';
+  attempt.hasUngraded = hasUngraded;
+  attempt.submittedAt = new Date().toISOString();
+  attempt.timeTakenSeconds = (new Date(attempt.submittedAt) - new Date(attempt.startedAt)) / 1000;
+  DB.updateAttempt(attempt);
+  window.location.href = 'result.html?attemptId=' + attempt.id + (autoSubmitted ? '&auto=1' : '');
+}
+</script>
+</body>
+</html>

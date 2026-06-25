@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quizzes &mdash; ClassMark</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand">ClassMark <span class="muted" style="font-size:12px;">Admin</span></div>
+  <div class="links">
+    <a href="dashboard.html">Dashboard</a>
+    <a href="quizzes.html">Quizzes</a>
+    <a href="question-bank.html">Question Bank</a>
+    <a href="results.html">Results</a>
+    <span class="user-pill" id="user-pill"></span>
+    <a href="#" id="logout-link">Log Out</a>
+  </div>
+</div>
+
+<div class="container">
+  <div class="flex-between">
+    <h1>Quizzes</h1>
+    <button class="btn" id="new-quiz-btn">+ New Test</button>
+  </div>
+
+  <div class="card" id="new-quiz-card" style="display:none;">
+    <h3>New Test</h3>
+    <label>Quiz Name</label>
+    <input type="text" id="new-quiz-name" placeholder="e.g. Midterm Exam">
+    <div class="btn-row">
+      <button class="btn" id="create-quiz-btn">Create &amp; Start Adding Questions</button>
+      <button class="btn secondary" id="cancel-new-quiz-btn">Cancel</button>
+    </div>
+  </div>
+
+  <table>
+    <thead><tr><th>Name</th><th>Status</th><th>Questions</th><th>Pass Mark</th><th>Time Limit</th><th>Attempts</th><th></th></tr></thead>
+    <tbody id="quiz-rows"></tbody>
+  </table>
+</div>
+
+<script src="../js/storage.js"></script>
+<script src="../js/auth.js"></script>
+<script src="../js/utils.js"></script>
+<script>
+const user = Auth.requireRole('admin');
+if (user) {
+  document.getElementById('user-pill').textContent = user.name + ' (admin)';
+  document.getElementById('logout-link').addEventListener('click', function (e) {
+    e.preventDefault(); Auth.logout(); window.location.href = '../login.html';
+  });
+
+  document.getElementById('new-quiz-btn').addEventListener('click', () => {
+    document.getElementById('new-quiz-card').style.display = 'block';
+  });
+  document.getElementById('cancel-new-quiz-btn').addEventListener('click', () => {
+    document.getElementById('new-quiz-card').style.display = 'none';
+  });
+  document.getElementById('create-quiz-btn').addEventListener('click', () => {
+    const name = document.getElementById('new-quiz-name').value.trim();
+    if (!name) { alert('Please enter a quiz name.'); return; }
+    const quiz = {
+      id: uid('quiz'), name, description: '', questionIds: [],
+      settings: { passMark: 60, timeLimitMinutes: 0, availableFrom: '', availableTo: '', maxAttempts: 0, randomQuestionOrder: false, randomAnswerOrder: false, certificateEnabled: false },
+      accessType: 'all', linkPassword: '', published: false, createdBy: user.id, createdAt: new Date().toISOString()
+    };
+    DB.addQuiz(quiz);
+    window.location.href = 'quiz-edit.html?id=' + quiz.id;
+  });
+
+  function renderQuizzes() {
+    const quizzes = DB.getQuizzes().slice().sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const attempts = DB.getAttempts();
+    const tbody = document.getElementById('quiz-rows');
+    if (!quizzes.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No quizzes yet. Click "New Test" to create one.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = quizzes.map(q => {
+      const count = attempts.filter(a => a.quizId === q.id).length;
+      return `<tr>
+        <td><a href="quiz-edit.html?id=${q.id}">${escapeHtml(q.name)}</a></td>
+        <td><span class="badge ${q.published ? 'live' : 'draft'}">${q.published ? 'Published' : 'Draft'}</span></td>
+        <td>${q.questionIds.length}</td>
+        <td>${q.settings.passMark}%</td>
+        <td>${q.settings.timeLimitMinutes ? q.settings.timeLimitMinutes + ' min' : 'None'}</td>
+        <td>${count}</td>
+        <td>
+          <div class="btn-row" style="margin:0;">
+            <a class="btn secondary small" href="quiz-edit.html?id=${q.id}">Edit</a>
+            <button class="btn danger small" onclick="removeQuiz('${q.id}')">Delete</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  window.removeQuiz = function (id) {
+    if (!confirm('Delete this quiz? Existing attempt records will be kept but unlinked.')) return;
+    DB.deleteQuiz(id);
+    renderQuizzes();
+  };
+
+  renderQuizzes();
+}
+</script>
+</body>
+</html>
